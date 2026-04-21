@@ -309,6 +309,12 @@
   <p id="char-count">0 文字</p>
 
   <p id="error-msg"></p>
+  <p id="https-warn" style="
+    display:none; margin-top:20px; padding:14px 20px;
+    background:#fffbeb; border:2px solid #fbbf24; border-radius:12px;
+    color:#92400e; font-size:0.88rem; font-weight:500; text-align:center;
+    max-width:480px; line-height:1.7; position:relative; z-index:1;
+  "></p>
 
   <script>
     const micWrap    = document.getElementById('mic-wrap');
@@ -324,6 +330,18 @@
     const clearBtn   = document.getElementById('clear-btn');
     const charCount  = document.getElementById('char-count');
     const errorMsg   = document.getElementById('error-msg');
+    const httpsWarn  = document.getElementById('https-warn');
+
+    /* ── HTTPS チェック（iOS Safari はHTTPS必須） ── */
+    const proto = location.protocol;
+    const isSecure = proto === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    if (!isSecure) {
+      httpsWarn.innerHTML =
+        '⚠️ <strong>iPhone Safari で動かすには HTTPS が必要です。</strong><br>' +
+        'このファイルをそのまま開くのではなく、<br>' +
+        'HTTPS対応サーバー（GitHub Pages など）でホストしてからアクセスしてください。';
+      httpsWarn.style.display = 'block';
+    }
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -335,18 +353,20 @@
     } else {
       const recognition = new SpeechRecognition();
       recognition.lang = 'ja-JP';
-      recognition.continuous = true;
+      recognition.continuous = true;     // iOS では無視される → onend で再起動
       recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
 
-      let isRecording = false;
-      let startTime   = null;
-      let timerID     = null;
+      let isRecording    = false;
+      let startTime      = null;
+      let timerID        = null;
+      let restartTimer   = null; // onend 後の再起動タイマー
 
       /* ── タイマー ── */
       function startTimer() {
         startTime = Date.now();
         timerID = setInterval(() => {
-          const s = Math.floor((Date.now() - startTime) / 1000);
+          const s  = Math.floor((Date.now() - startTime) / 1000);
           const mm = String(Math.floor(s / 60)).padStart(2, '0');
           const ss = String(s % 60).padStart(2, '0');
           timerEl.textContent = `● REC  ${mm}:${ss}`;
@@ -364,15 +384,28 @@
         placeholder.style.display = n > 0 ? 'none' : '';
       }
 
-      /* ── 録音開始/停止 ── */
-      function startRecognition() {
-        try { recognition.start(); } catch (e) { /* already started */ }
+      /* ── 録音開始（遅延付き） ── */
+      function startRecognition(delay = 0) {
+        clearTimeout(restartTimer);
+        restartTimer = setTimeout(() => {
+          if (!isRecording) return;
+          try {
+            recognition.start();
+          } catch (e) {
+            // InvalidStateError: already started → 無視
+            if (e.name !== 'InvalidStateError') console.warn(e);
+          }
+        }, delay);
       }
 
+      /* ── ボタントグル ── */
       btn.addEventListener('click', () => {
+        errorMsg.style.display = 'none';
+
         if (isRecording) {
           isRecording = false;
-          recognition.stop();
+          clearTimeout(restartTimer);
+          recognition.abort(); // stop より abort の方が iOS で即座に止まる
           stopTimer();
           micWrap.classList.remove('recording');
           btnLabel.textContent = 'タップ';
@@ -391,7 +424,7 @@
 
       /* ── 認識結果 ── */
       recognition.onresult = (event) => {
-        let interim = '';
+        let interim  = '';
         let newFinal = '';
 
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -404,42 +437,53 @@
         }
 
         if (newFinal) {
-          // 読点のかわりに改行で区切り、読みやすく
           finalEl.textContent += newFinal;
         }
         interimEl.textContent = interim;
 
         updateCount();
-        // 最下部へスクロール
         wrap.scrollTop = wrap.scrollHeight;
       };
 
-      /* ── iOS Safari 対応: onend で再起動 ── */
+      /* ── onend: iOS Safari は発話ごとに止まるので再起動 ── */
       recognition.onend = () => {
+        interimEl.textContent = ''; // 中間テキストをリセット
         if (isRecording) {
-          startRecognition();
+          // 300ms 待ってから再起動（即時再起動は iOS で失敗しやすい）
+          startRecognition(300);
         } else {
-          interimEl.textContent = '';
           updateCount();
         }
       };
 
-      /* ── エラー ── */
+      /* ── エラー処理 ── */
       recognition.onerror = (event) => {
-        if (event.error === 'no-speech') return;
+        const err = event.error;
 
-        if (event.error === 'not-allowed') {
+        // 無視してよいエラー
+        if (err === 'no-speech') return;   // 無音 → onend が来て再起動
+        if (err === 'aborted')  return;    // abort() 呼び出し後に来る正常系
+
+        if (err === 'not-allowed') {
           isRecording = false;
+          clearTimeout(restartTimer);
           stopTimer();
           micWrap.classList.remove('recording');
           btnLabel.textContent = 'タップ';
           statusEl.textContent = '待機中';
           statusEl.classList.remove('active');
-          errorMsg.textContent = 'マイクへのアクセスが拒否されました。\nブラウザの設定でマイクを許可してください。';
+          errorMsg.style.whiteSpace = 'pre-line';
+          errorMsg.textContent =
+            'マイクへのアクセスが拒否されました。\n' +
+            'Safariの設定 → このWebサイト → マイク → 許可 に変更してください。';
           errorMsg.style.display = 'block';
           return;
         }
-        if (isRecording) startRecognition();
+
+        // network / audio-capture など → 少し待って再起動
+        if (isRecording) {
+          startRecognition(500);
+        }
       };
 
       /* ── コピー ── */
@@ -451,11 +495,10 @@
           copyBtn.textContent = 'コピー完了！';
           setTimeout(() => { copyBtn.textContent = 'コピー'; }, 1800);
         } catch {
-          // iOS fallback
+          // iOS Safari fallback
           const ta = document.createElement('textarea');
           ta.value = text;
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
+          ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0;';
           document.body.appendChild(ta);
           ta.focus(); ta.select();
           document.execCommand('copy');
@@ -467,7 +510,7 @@
 
       /* ── クリア ── */
       clearBtn.addEventListener('click', () => {
-        finalEl.textContent = '';
+        finalEl.textContent  = '';
         interimEl.textContent = '';
         updateCount();
       });
