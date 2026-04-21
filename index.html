@@ -405,20 +405,39 @@
         if (isRecording) {
           isRecording = false;
           clearTimeout(restartTimer);
-          recognition.abort(); // stop より abort の方が iOS で即座に止まる
+          recognition.abort();
           stopTimer();
           micWrap.classList.remove('recording');
           btnLabel.textContent = 'タップ';
           statusEl.textContent = '待機中';
           statusEl.classList.remove('active');
         } else {
-          isRecording = true;
-          startRecognition();
-          startTimer();
-          micWrap.classList.add('recording');
-          btnLabel.textContent = '停止';
-          statusEl.textContent = '認識中…';
-          statusEl.classList.add('active');
+          // iOS Safari: getUserMedia で先にマイク許可を取得してから起動
+          statusEl.textContent = '許可確認中…';
+          navigator.mediaDevices.getUserMedia({ audio: true })
+            .then((stream) => {
+              // 許可取得後すぐにストリームを解放（SpeechRecognition が別途使う）
+              stream.getTracks().forEach(t => t.stop());
+              isRecording = true;
+              startRecognition();
+              startTimer();
+              micWrap.classList.add('recording');
+              btnLabel.textContent = '停止';
+              statusEl.textContent = '認識中…';
+              statusEl.classList.add('active');
+            })
+            .catch((err) => {
+              statusEl.textContent = '待機中';
+              errorMsg.style.whiteSpace = 'pre-line';
+              if (err.name === 'NotAllowedError') {
+                errorMsg.textContent =
+                  'マイクへのアクセスが拒否されました。\n' +
+                  'iPhoneの設定アプリ → Safari → マイク → 許可\nに変更してから再度お試しください。';
+              } else {
+                errorMsg.textContent = 'マイクにアクセスできませんでした: ' + err.message;
+              }
+              errorMsg.style.display = 'block';
+            });
         }
       });
 
