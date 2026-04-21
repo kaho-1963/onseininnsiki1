@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>音声メモ</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg-top: #fff0fa;
+      --bg-bot: #e8f0ff;
+      --surface: #ffffff;
+      --border: #e0d6f5;
+      --accent: #1d6ff5;
+      --accent-light: #e0ecff;
+      --red: #f43f5e;
+      --red-light: #ffe4e9;
+      --red-glow: rgba(244, 63, 94, 0.35);
+      --text: #1e1035;
+      --text-dim: #8b80a8;
+      --interim: #a78bca;
+      --yellow: #fbbf24;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+      background: linear-gradient(160deg, var(--bg-top) 0%, var(--bg-bot) 100%);
+      background-attachment: fixed;
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 48px 20px 60px;
+    }
+
+    /* ── デコ泡 ── */
+    body::before, body::after {
+      content: '';
+      position: fixed;
+      border-radius: 50%;
+      z-index: 0;
+      pointer-events: none;
+    }
+    body::before {
+      width: 340px; height: 340px;
+      background: radial-gradient(circle, rgba(167,139,250,0.18), transparent 70%);
+      top: -80px; right: -80px;
+    }
+    body::after {
+      width: 260px; height: 260px;
+      background: radial-gradient(circle, rgba(251,191,36,0.15), transparent 70%);
+      bottom: -60px; left: -60px;
+    }
+
+    header, .mic-wrap, #status, #timer, .transcript-wrap, .toolbar, #char-count, #error-msg {
+      position: relative; z-index: 1;
+    }
+
+    /* ── ヘッダー ── */
+    header {
+      text-align: center;
+      margin-bottom: 44px;
+    }
+    header h1 {
+      font-size: 1.5rem;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      background: linear-gradient(135deg, #1d6ff5 0%, #f43f5e 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    header p.sub {
+      margin-top: 4px;
+      font-size: 0.82rem;
+      color: var(--text-dim);
+    }
+
+    /* ── マイクボタン ── */
+    .mic-wrap {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      margin-bottom: 18px;
+    }
+
+    .ring {
+      position: absolute;
+      width: 148px;
+      height: 148px;
+      border-radius: 50%;
+      border: 3px solid var(--red);
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+    .ring2 {
+      position: absolute;
+      width: 170px;
+      height: 170px;
+      border-radius: 50%;
+      border: 2px solid var(--red);
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    .recording .ring {
+      opacity: 1;
+      animation: ring-pulse 1.6s ease-in-out infinite;
+    }
+    .recording .ring2 {
+      opacity: 1;
+      animation: ring-pulse 1.6s ease-in-out 0.4s infinite;
+    }
+
+    @keyframes ring-pulse {
+      0%   { transform: scale(1);    opacity: 0.7; }
+      60%  { transform: scale(1.08); opacity: 0.1; }
+      100% { transform: scale(1);    opacity: 0.7; }
+    }
+
+    #toggle-btn {
+      position: relative;
+      width: 110px;
+      height: 110px;
+      border-radius: 50%;
+      border: none;
+      background: linear-gradient(145deg, #5b9fff, #1d6ff5);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      box-shadow: 0 8px 24px rgba(29, 111, 245, 0.45), 0 2px 6px rgba(29,111,245,0.2);
+      transition: box-shadow 0.25s, background 0.25s, transform 0.1s;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    #toggle-btn svg {
+      width: 34px;
+      height: 34px;
+      fill: #fff;
+    }
+
+    #toggle-btn .btn-label {
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: rgba(255,255,255,0.9);
+    }
+
+    #toggle-btn:active { transform: scale(0.93); }
+
+    .recording #toggle-btn {
+      background: linear-gradient(145deg, #fb7185, #f43f5e);
+      box-shadow: 0 8px 28px var(--red-glow), 0 2px 6px rgba(244,63,94,0.2);
+    }
+
+    /* ── ステータス ── */
+    #status {
+      font-size: 0.82rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      height: 1.3em;
+      margin-bottom: 36px;
+      transition: color 0.25s;
+    }
+    #status.active { color: var(--red); }
+
+    /* ── タイマー ── */
+    #timer {
+      font-size: 0.78rem;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      color: var(--red);
+      margin-bottom: 8px;
+      height: 1.1em;
+      letter-spacing: 0.06em;
+    }
+
+    /* ── テキストエリア ── */
+    .transcript-wrap {
+      width: 100%;
+      max-width: 680px;
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 20px;
+      padding: 24px 28px;
+      min-height: 200px;
+      max-height: 52vh;
+      overflow-y: auto;
+      line-height: 1.9;
+      font-size: 1.05rem;
+      word-break: break-word;
+      scroll-behavior: smooth;
+      box-shadow: 0 4px 24px rgba(124,58,237,0.07), 0 1px 4px rgba(0,0,0,0.05);
+    }
+
+    .transcript-wrap::-webkit-scrollbar { width: 4px; }
+    .transcript-wrap::-webkit-scrollbar-track { background: transparent; }
+    .transcript-wrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    #final-text { color: var(--text); }
+
+    #interim-text {
+      color: var(--interim);
+      font-style: italic;
+    }
+
+    .placeholder {
+      color: #c4b5e8;
+      font-style: italic;
+    }
+
+    /* ── ツールバー ── */
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      margin-top: 14px;
+      width: 100%;
+      max-width: 680px;
+      justify-content: flex-end;
+    }
+
+    .tool-btn {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 18px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text-dim);
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+      letter-spacing: 0.03em;
+    }
+    .tool-btn:hover {
+      background: var(--accent-light);
+      color: var(--accent);
+      border-color: #c4b5f6;
+    }
+
+    /* ── エラー ── */
+    #error-msg {
+      margin-top: 28px;
+      padding: 14px 20px;
+      background: var(--red-light);
+      border: 2px solid rgba(244,63,94,0.25);
+      border-radius: 12px;
+      color: var(--red);
+      font-size: 0.9rem;
+      font-weight: 500;
+      text-align: center;
+      max-width: 480px;
+      display: none;
+      line-height: 1.6;
+    }
+
+    /* ── 文字数 ── */
+    #char-count {
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--text-dim);
+      margin-top: 8px;
+      width: 100%;
+      max-width: 680px;
+      text-align: right;
+      letter-spacing: 0.04em;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>🎙 音声メモ</h1>
+    <p class="sub">ボタンを押して話しかけてください</p>
+  </header>
+
+  <div class="mic-wrap" id="mic-wrap">
+    <div class="ring"></div>
+    <div class="ring2"></div>
+    <button id="toggle-btn" aria-label="録音開始">
+      <!-- マイクアイコン -->
+      <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <path d="M12 1a4 4 0 0 1 4 4v6a4 4 0 0 1-8 0V5a4 4 0 0 1 4-4zm6.364 9.636A6.978 6.978 0 0 1 19 11a7 7 0 0 1-14 0 6.978 6.978 0 0 1 .636-3.364 1 1 0 1 1 1.728 1.007A4.978 4.978 0 0 0 7 11a5 5 0 0 0 10 0 4.978 4.978 0 0 0-.364-1.357 1 1 0 1 1 1.728-1.007zM11 20.9V23h2v-2.1A9.01 9.01 0 0 0 21 12a1 1 0 1 0-2 0 7 7 0 0 1-14 0 1 1 0 1 0-2 0 9.01 9.01 0 0 0 8 8.9z"/>
+      </svg>
+      <span class="btn-label">タップ</span>
+    </button>
+  </div>
+
+  <p id="status">待機中</p>
+  <p id="timer"></p>
+
+  <div class="transcript-wrap" id="transcript-wrap">
+    <span id="final-text"></span><span id="interim-text"></span>
+    <span class="placeholder" id="placeholder">ここに文字起こしが表示されます</span>
+  </div>
+
+  <div class="toolbar">
+    <button class="tool-btn" id="copy-btn">コピー</button>
+    <button class="tool-btn" id="clear-btn">クリア</button>
+  </div>
+  <p id="char-count">0 文字</p>
+
+  <p id="error-msg"></p>
+
+  <script>
+    const micWrap    = document.getElementById('mic-wrap');
+    const btn        = document.getElementById('toggle-btn');
+    const btnLabel   = btn.querySelector('.btn-label');
+    const statusEl   = document.getElementById('status');
+    const timerEl    = document.getElementById('timer');
+    const finalEl    = document.getElementById('final-text');
+    const interimEl  = document.getElementById('interim-text');
+    const placeholder = document.getElementById('placeholder');
+    const wrap       = document.getElementById('transcript-wrap');
+    const copyBtn    = document.getElementById('copy-btn');
+    const clearBtn   = document.getElementById('clear-btn');
+    const charCount  = document.getElementById('char-count');
+    const errorMsg   = document.getElementById('error-msg');
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      errorMsg.textContent = 'このブラウザは音声認識に対応していません。\niOS 14.5以降のSafari、またはChrome / Edgeをお使いください。';
+      errorMsg.style.display = 'block';
+      btn.disabled = true;
+      btn.style.opacity = '0.35';
+    } else {
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'ja-JP';
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      let isRecording = false;
+      let startTime   = null;
+      let timerID     = null;
+
+      /* ── タイマー ── */
+      function startTimer() {
+        startTime = Date.now();
+        timerID = setInterval(() => {
+          const s = Math.floor((Date.now() - startTime) / 1000);
+          const mm = String(Math.floor(s / 60)).padStart(2, '0');
+          const ss = String(s % 60).padStart(2, '0');
+          timerEl.textContent = `● REC  ${mm}:${ss}`;
+        }, 500);
+      }
+      function stopTimer() {
+        clearInterval(timerID);
+        timerEl.textContent = '';
+      }
+
+      /* ── 文字数更新 ── */
+      function updateCount() {
+        const n = finalEl.textContent.length + interimEl.textContent.length;
+        charCount.textContent = `${n.toLocaleString()} 文字`;
+        placeholder.style.display = n > 0 ? 'none' : '';
+      }
+
+      /* ── 録音開始/停止 ── */
+      function startRecognition() {
+        try { recognition.start(); } catch (e) { /* already started */ }
+      }
+
+      btn.addEventListener('click', () => {
+        if (isRecording) {
+          isRecording = false;
+          recognition.stop();
+          stopTimer();
+          micWrap.classList.remove('recording');
+          btnLabel.textContent = 'タップ';
+          statusEl.textContent = '待機中';
+          statusEl.classList.remove('active');
+        } else {
+          isRecording = true;
+          startRecognition();
+          startTimer();
+          micWrap.classList.add('recording');
+          btnLabel.textContent = '停止';
+          statusEl.textContent = '認識中…';
+          statusEl.classList.add('active');
+        }
+      });
+
+      /* ── 認識結果 ── */
+      recognition.onresult = (event) => {
+        let interim = '';
+        let newFinal = '';
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const t = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            newFinal += t;
+          } else {
+            interim += t;
+          }
+        }
+
+        if (newFinal) {
+          // 読点のかわりに改行で区切り、読みやすく
+          finalEl.textContent += newFinal;
+        }
+        interimEl.textContent = interim;
+
+        updateCount();
+        // 最下部へスクロール
+        wrap.scrollTop = wrap.scrollHeight;
+      };
+
+      /* ── iOS Safari 対応: onend で再起動 ── */
+      recognition.onend = () => {
+        if (isRecording) {
+          startRecognition();
+        } else {
+          interimEl.textContent = '';
+          updateCount();
+        }
+      };
+
+      /* ── エラー ── */
+      recognition.onerror = (event) => {
+        if (event.error === 'no-speech') return;
+
+        if (event.error === 'not-allowed') {
+          isRecording = false;
+          stopTimer();
+          micWrap.classList.remove('recording');
+          btnLabel.textContent = 'タップ';
+          statusEl.textContent = '待機中';
+          statusEl.classList.remove('active');
+          errorMsg.textContent = 'マイクへのアクセスが拒否されました。\nブラウザの設定でマイクを許可してください。';
+          errorMsg.style.display = 'block';
+          return;
+        }
+        if (isRecording) startRecognition();
+      };
+
+      /* ── コピー ── */
+      copyBtn.addEventListener('click', async () => {
+        const text = finalEl.textContent + interimEl.textContent;
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          copyBtn.textContent = 'コピー完了！';
+          setTimeout(() => { copyBtn.textContent = 'コピー'; }, 1800);
+        } catch {
+          // iOS fallback
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus(); ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          copyBtn.textContent = 'コピー完了！';
+          setTimeout(() => { copyBtn.textContent = 'コピー'; }, 1800);
+        }
+      });
+
+      /* ── クリア ── */
+      clearBtn.addEventListener('click', () => {
+        finalEl.textContent = '';
+        interimEl.textContent = '';
+        updateCount();
+      });
+
+      updateCount();
+    }
+  </script>
+</body>
+</html>
